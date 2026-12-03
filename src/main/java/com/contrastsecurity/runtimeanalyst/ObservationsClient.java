@@ -13,6 +13,9 @@ import org.apache.http.util.EntityUtils;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Fetches every page of the observations list.
@@ -27,6 +30,25 @@ final class ObservationsClient {
     /** Upper bound on pages, so a server that never clears hasMore cannot loop forever. */
     static final int MAX_PAGES = 10_000;
 
+    private static final Pattern UUID = Pattern.compile("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+
+    /**
+     * When --app is an application ID, ask the API for that application only. Filtering a busy
+     * org client-side means paging through every observation in it first, which can exceed
+     * MAX_PAGES before the requested application's observations are reached. Names are still
+     * matched client-side, since the API filters by ID.
+     */
+    static String withAppFilter(String requestBody, String appFilter) {
+        if (appFilter == null || !UUID.matcher(appFilter).matches()) {
+            return requestBody;
+        }
+        String body = requestBody.trim();
+        if (!body.startsWith("{")) {
+            return requestBody;
+        }
+        return "{\"applicationIds\": [\"" + appFilter + "\"], " + body.substring(1);
+    }
+
     private ObservationsClient() {
     }
 
@@ -35,6 +57,7 @@ final class ObservationsClient {
         String url = baseUrl + "/organizations/" + orgId + "/observations";
         JsonArray all = new JsonArray();
         String cursor = null;
+        Set<String> seenCursors = new HashSet<>();
         int pages = 0;
 
         while (true) {
@@ -64,7 +87,11 @@ final class ObservationsClient {
 
             boolean hasMore = json.has("hasMore") && !json.get("hasMore").isJsonNull() && json.get("hasMore").getAsBoolean();
             String next = json.has("cursor") && !json.get("cursor").isJsonNull() ? json.get("cursor").getAsString() : null;
-            if (!hasMore || next == null || next.isEmpty() || next.equals(cursor)) {
+            if (!hasMore || next == null || next.isEmpty()) {
+                break;
+            }
+            if (!seenCursors.add(next)) {
+                System.out.println("  Warning: the API returned a cursor it had already returned; stopping to avoid a loop");
                 break;
             }
             if (pages >= MAX_PAGES) {

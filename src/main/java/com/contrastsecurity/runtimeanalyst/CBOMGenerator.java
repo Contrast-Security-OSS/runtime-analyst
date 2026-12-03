@@ -65,6 +65,13 @@ import com.google.gson.JsonObject;
  */
 public class CBOMGenerator {
 
+    /** Application ID to request server-side, when --app is an ID. See ObservationsClient.withAppFilter. */
+    private String appIdFilter;
+
+    void setAppIdFilter(String appFilter) {
+        this.appIdFilter = appFilter;
+    }
+
     private static final String CRYPTO_ALGORITHM_RULE_ID = "crypto-algorithm";
 
     private String baseUrl;
@@ -155,6 +162,7 @@ public class CBOMGenerator {
         try {
             CBOMGenerator generator = new CBOMGenerator(configFile);
             generator.setEnvFilter(envFilter);
+            generator.setAppIdFilter(appFilter);
             List<Observation> observations = generator.fetchObservations();
 
             if (listOnly) {
@@ -324,7 +332,8 @@ public class CBOMGenerator {
             + "\"sortAfter\":[]"
             + "}"
             + "}";
-        return ObservationsClient.fetchAll(httpClient, gson, baseUrl, orgId, authHeader, apiKey, requestBody);
+        return ObservationsClient.fetchAll(httpClient, gson, baseUrl, orgId, authHeader, apiKey,
+                ObservationsClient.withAppFilter(requestBody, appIdFilter));
     }
 
     private JsonObject fetchObservationDetails(CloseableHttpClient httpClient, String observationId) throws IOException {
