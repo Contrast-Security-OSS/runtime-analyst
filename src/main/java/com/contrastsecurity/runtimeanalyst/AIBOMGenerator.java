@@ -290,14 +290,6 @@ public class AIBOMGenerator {
     }
 
     private JsonArray fetchObservationsList(CloseableHttpClient httpClient) throws IOException {
-        String url = baseUrl + "/organizations/" + orgId + "/observations";
-        HttpPost post = new HttpPost(url);
-
-        post.setHeader("Authorization", authHeader);
-        post.setHeader("API-Key", apiKey);
-        post.setHeader("Content-Type", "application/json");
-        post.setHeader("Accept", "application/json");
-
         // Note: the observations API does not support filtering by ruleId/behaviorType
         // server-side, so we fetch everything and filter to AI usage client-side.
         String requestBody = "{"
@@ -310,22 +302,7 @@ public class AIBOMGenerator {
             + "\"sortAfter\":[]"
             + "}"
             + "}";
-        post.setEntity(new StringEntity(requestBody));
-
-        HttpResponse response = httpClient.execute(post);
-        int statusCode = response.getStatusLine().getStatusCode();
-        String responseBody = EntityUtils.toString(response.getEntity());
-
-        if (statusCode != 200) {
-            throw new IOException("API returned status " + statusCode + ": " + responseBody);
-        }
-
-        JsonObject jsonResponse = gson.fromJson(responseBody, JsonObject.class);
-        if (jsonResponse == null || !jsonResponse.has("observations")) {
-            throw new IOException("Invalid API response");
-        }
-
-        return jsonResponse.getAsJsonArray("observations");
+        return ObservationsClient.fetchAll(httpClient, gson, baseUrl, orgId, authHeader, apiKey, requestBody);
     }
 
     private JsonObject fetchObservationDetails(CloseableHttpClient httpClient, String observationId) throws IOException {
