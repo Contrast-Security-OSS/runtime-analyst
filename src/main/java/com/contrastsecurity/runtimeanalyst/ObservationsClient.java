@@ -13,7 +13,10 @@ import org.apache.http.util.EntityUtils;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -107,5 +110,104 @@ final class ObservationsClient {
             System.out.println("  Fetched " + all.size() + " observations over " + pages + " pages");
         }
         return all;
+    }
+
+    /**
+     * Distinct mode: every distinct value (algorithm) plus a bounded sample of observations for each,
+     * without paging through duplicates.
+     *
+     * Phase 1 asks for one page excluding every value seen so far, until a page brings nothing new.
+     * That takes about one call per distinct value, and a value seen once in 100,000 observations is
+     * still found, because everything more common has been excluded by then.
+     * Phase 2 asks for each crypto value on its own and keeps up to samplesPerValue observations.
+     *
+     * @param bodyTemplate request body with %s where the "values" JSON array goes and %b for excludeValues
+     * @param initialExclusions values to leave out entirely (Runtime Analyst's PQC list)
+     * @param isWanted which observations count as findings (others are excluded but not returned)
+     */
+    static JsonArray fetchDistinct(CloseableHttpClient httpClient, Gson gson, String baseUrl, String orgId,
+                                   String authHeader, String apiKey, String bodyTemplate, String appFilter,
+                                   List<String> initialExclusions, java.util.function.Predicate<JsonObject> isWanted,
+                                   int samplesPerValue) throws IOException {
+        Set<String> excluded = new LinkedHashSet<>(initialExclusions);
+        List<String> found = new ArrayList<>();
+        int calls = 0;
+        System.out.println("  Distinct mode: finding every distinct algorithm");
+        while (calls < 1000) {
+            JsonObject page = fetchPage(httpClient, gson, baseUrl, orgId, authHeader, apiKey,
+                    withAppFilter(String.format(bodyTemplate, toJsonArray(excluded), true), appFilter), null);
+            calls++;
+            boolean anyNew = false;
+            for (JsonElement e : page.getAsJsonArray("observations")) {
+                JsonObject o = e.getAsJsonObject();
+                String v = o.has("attackValue") && !o.get("attackValue").isJsonNull() ? o.get("attackValue").getAsString() : null;
+                if (v == null || !excluded.add(v)) {
+                    continue;
+                }
+                anyNew = true;
+                if (isWanted.test(o)) {
+                    found.add(v);
+                }
+            }
+            if (!anyNew) {
+                break;
+            }
+        }
+        System.out.println("  Found " + found.size() + " distinct algorithms in " + calls + " calls: " + String.join(", ", found));
+
+        JsonArray all = new JsonArray();
+        for (String value : found) {
+            String body = withAppFilter(String.format(bodyTemplate, toJsonArray(List.of(value)), false), appFilter);
+            String cursor = null;
+            Set<String> seenCursors = new HashSet<>();
+            int kept = 0;
+            while (kept < samplesPerValue) {
+                JsonObject page = fetchPage(httpClient, gson, baseUrl, orgId, authHeader, apiKey, body, cursor);
+                for (JsonElement e : page.getAsJsonArray("observations")) {
+                    if (kept < samplesPerValue && isWanted.test(e.getAsJsonObject())) {
+                        all.add(e);
+                        kept++;
+                    }
+                }
+                boolean hasMore = page.has("hasMore") && !page.get("hasMore").isJsonNull() && page.get("hasMore").getAsBoolean();
+                String next = page.has("cursor") && !page.get("cursor").isJsonNull() ? page.get("cursor").getAsString() : null;
+                if (!hasMore || next == null || next.isEmpty() || !seenCursors.add(next)) {
+                    break;
+                }
+                cursor = next;
+            }
+        }
+        System.out.println("  Sampled " + all.size() + " observations (up to " + samplesPerValue + " per algorithm). "
+                + "Usage counts in this CBOM count the sample, not all traffic.");
+        return all;
+    }
+
+    private static JsonObject fetchPage(CloseableHttpClient httpClient, Gson gson, String baseUrl, String orgId,
+                                        String authHeader, String apiKey, String requestBody, String cursor) throws IOException {
+        String url = baseUrl + "/organizations/" + orgId + "/observations";
+        String pageUrl = cursor == null ? url : url + "?cursor=" + URLEncoder.encode(cursor, StandardCharsets.UTF_8);
+        HttpPost post = new HttpPost(pageUrl);
+        post.setHeader("Authorization", authHeader);
+        post.setHeader("API-Key", apiKey);
+        post.setHeader("Content-Type", "application/json");
+        post.setHeader("Accept", "application/json");
+        post.setEntity(new StringEntity(requestBody, StandardCharsets.UTF_8));
+        HttpResponse response = httpClient.execute(post);
+        int statusCode = response.getStatusLine().getStatusCode();
+        String responseBody = EntityUtils.toString(response.getEntity());
+        if (statusCode != 200) {
+            throw new IOException("API returned status " + statusCode + ": " + responseBody);
+        }
+        JsonObject json = new Gson().fromJson(responseBody, JsonObject.class);
+        if (json == null || !json.has("observations")) {
+            throw new IOException("Invalid API response");
+        }
+        return json;
+    }
+
+    private static String toJsonArray(java.util.Collection<String> values) {
+        JsonArray a = new JsonArray();
+        values.forEach(a::add);
+        return a.toString();
     }
 }

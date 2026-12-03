@@ -72,6 +72,13 @@ public class CBOMGenerator {
         this.appIdFilter = appFilter;
     }
 
+    /** Distinct mode (--distinct N): sample up to N observations per algorithm instead of reading every observation. */
+    private int distinctSamples = 0;
+
+    void setDistinctSamples(int n) {
+        this.distinctSamples = n;
+    }
+
     private static final String CRYPTO_ALGORITHM_RULE_ID = "crypto-algorithm";
 
     private String baseUrl;
@@ -138,6 +145,7 @@ public class CBOMGenerator {
         String configFile = null;
         boolean listOnly = false;
         boolean runAnalysis = false;
+        int distinct = 0;
 
         // Parse args
         for (int i = 0; i < args.length; i++) {
@@ -145,6 +153,11 @@ public class CBOMGenerator {
                 appFilter = args[++i];
             } else if ("--env".equals(args[i]) && i + 1 < args.length) {
                 envFilter = args[++i].toUpperCase();
+            } else if ("--distinct".equals(args[i])) {
+                distinct = 20;
+                if (i + 1 < args.length && args[i + 1].matches("\\d+")) {
+                    distinct = Integer.parseInt(args[++i]);
+                }
             } else if ("--list".equals(args[i])) {
                 listOnly = true;
             } else if ("--analyze".equals(args[i])) {
@@ -163,6 +176,7 @@ public class CBOMGenerator {
             CBOMGenerator generator = new CBOMGenerator(configFile);
             generator.setEnvFilter(envFilter);
             generator.setAppIdFilter(appFilter);
+            generator.setDistinctSamples(distinct);
             List<Observation> observations = generator.fetchObservations();
 
             if (listOnly) {
@@ -196,6 +210,7 @@ public class CBOMGenerator {
         System.out.println("\nUsage:");
         System.out.println("  java -jar runtime-analyst.jar cbom                    Generate CBOM for all apps");
         System.out.println("  java -jar runtime-analyst.jar cbom --app <id|name>    Filter by app (ID or name)");
+        System.out.println("  java -jar runtime-analyst.jar cbom --distinct [N]     Every distinct algorithm, sampling up to N observations each (default 20)");
         System.out.println("  java -jar runtime-analyst.jar cbom --env <tier>       Filter by environment (PRODUCTION, DEVELOPMENT, QA)");
         System.out.println("  java -jar runtime-analyst.jar cbom --list             List available applications with IDs");
         System.out.println("  java -jar runtime-analyst.jar cbom --analyze          Run Quantum Advisor AI analysis after CBOM generation");
@@ -282,7 +297,10 @@ public class CBOMGenerator {
                 }
 
                 // Deduplicate by algorithm + app + route
-                String dedupKey = observation.algorithm + "|" + observation.applicationId + "|" + observation.route;
+                // In distinct mode the list is already a bounded sample, so keep each one: observations
+                // without an HTTP route (background work) would otherwise collapse to one call site per algorithm.
+                String dedupKey = distinctSamples > 0 ? observation.id
+                        : observation.algorithm + "|" + observation.applicationId + "|" + observation.route;
                 if (!uniqueObservations.containsKey(dedupKey)) {
                     uniqueObservations.put(dedupKey, observation);
                 }
@@ -332,6 +350,14 @@ public class CBOMGenerator {
             + "\"sortAfter\":[]"
             + "}"
             + "}";
+        if (distinctSamples > 0) {
+            String template = requestBody.replace("[\"MLKEM\",\"ML-KEM\",\"ML-DSA\",\"FN-DSA\"]", "%s")
+                    .replace("\"excludeValues\":true", "\"excludeValues\":%b");
+            return ObservationsClient.fetchDistinct(httpClient, gson, baseUrl, orgId, authHeader, apiKey, template, appIdFilter,
+                    List.of("MLKEM", "ML-KEM", "ML-DSA", "FN-DSA"),
+                    o -> o.has("ruleId") && CRYPTO_ALGORITHM_RULE_ID.equals(o.get("ruleId").getAsString()),
+                    distinctSamples);
+        }
         return ObservationsClient.fetchAll(httpClient, gson, baseUrl, orgId, authHeader, apiKey,
                 ObservationsClient.withAppFilter(requestBody, appIdFilter));
     }
