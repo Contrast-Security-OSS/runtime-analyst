@@ -6,7 +6,7 @@
 
     <groupId>com.contrastsecurity</groupId>
     <artifactId>runtime-analyst</artifactId>
-    <version>1.0</version>
+    <version>1.2</version>
     <name>Runtime Analyst</name>
     <description>Generates CycloneDX CBOM/AI-BOM inventories from Contrast Security runtime observability data, with an AI-powered advisor for each.</description>
 

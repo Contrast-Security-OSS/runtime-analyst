@@ -45,7 +45,7 @@ Every command accepts `-c <path>` to point at a config file somewhere other than
 ## Usage
 
 ```bash
-mvn clean package   # build target/runtime-analyst-1.0.jar
+mvn clean package   # build target/runtime-analyst-1.2.jar
 ```
 
 A single jar, dispatched by subcommand:
