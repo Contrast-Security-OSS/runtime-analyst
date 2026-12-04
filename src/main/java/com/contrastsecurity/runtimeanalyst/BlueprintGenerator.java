@@ -67,6 +67,13 @@ import com.google.gson.JsonObject;
  */
 public class BlueprintGenerator {
 
+    /** Application ID to request server-side, when --app is an ID. See ObservationsClient.withAppFilter. */
+    private String appIdFilter;
+
+    void setAppIdFilter(String appFilter) {
+        this.appIdFilter = appFilter;
+    }
+
     private static final String CRYPTO_ALGORITHM_RULE_ID = "crypto-algorithm";
     private static final String AI_USAGE_RULE_ID = "ai-usage";
 
@@ -153,6 +160,7 @@ public class BlueprintGenerator {
         try {
             BlueprintGenerator generator = new BlueprintGenerator(configFile);
             generator.setEnvFilter(envFilter);
+            generator.setAppIdFilter(appFilter);
             List<Observation> observations = generator.fetchObservations();
 
             if (listOnly) {
@@ -285,14 +293,6 @@ public class BlueprintGenerator {
     }
 
     private JsonArray fetchObservationsList(CloseableHttpClient httpClient) throws IOException {
-        String url = baseUrl + "/organizations/" + orgId + "/observations";
-        HttpPost post = new HttpPost(url);
-
-        post.setHeader("Authorization", authHeader);
-        post.setHeader("API-Key", apiKey);
-        post.setHeader("Content-Type", "application/json");
-        post.setHeader("Accept", "application/json");
-
         String requestBody = "{"
             + "\"observationOrigins\":[\"OBSERVABILITY\"],"
             + "\"values\":[\"MLKEM\",\"ML-KEM\",\"ML-DSA\",\"FN-DSA\"],"
@@ -303,22 +303,8 @@ public class BlueprintGenerator {
             + "\"sortAfter\":[]"
             + "}"
             + "}";
-        post.setEntity(new StringEntity(requestBody));
-
-        HttpResponse response = httpClient.execute(post);
-        int statusCode = response.getStatusLine().getStatusCode();
-        String responseBody = EntityUtils.toString(response.getEntity());
-
-        if (statusCode != 200) {
-            throw new IOException("API returned status " + statusCode + ": " + responseBody);
-        }
-
-        JsonObject jsonResponse = gson.fromJson(responseBody, JsonObject.class);
-        if (jsonResponse == null || !jsonResponse.has("observations")) {
-            throw new IOException("Invalid API response");
-        }
-
-        return jsonResponse.getAsJsonArray("observations");
+        return ObservationsClient.fetchAll(httpClient, gson, baseUrl, orgId, authHeader, apiKey,
+                ObservationsClient.withAppFilter(requestBody, appIdFilter));
     }
 
     private JsonObject fetchObservationDetails(CloseableHttpClient httpClient, String observationId) throws IOException {
